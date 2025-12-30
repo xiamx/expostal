@@ -1,36 +1,47 @@
-MIX = mix
-CFLAGS += -g -O3 -ansi -pedantic -Wall -Wextra -Wno-unused-parameter
+PRIV_DIR = $(MIX_APP_PATH)/priv
+NIF_SO = $(PRIV_DIR)/expostal.so
 
+# Compiler flags
+CFLAGS += -O3 -std=gnu99 -fPIC -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+
+# Erlang/OTP includes
 ERLANG_PATH = $(shell erl -eval 'io:format("~s", [lists:concat([code:root_dir(), "/erts-", erlang:system_info(version), "/include"])])' -s init stop -noshell)
 CFLAGS += -I$(ERLANG_PATH)
-CFLAGS += -I/usr/local/include -I/usr/include -L/usr/local/lib -L/usr/lib
-CFLAGS += -lpostal
-CFLAGS += -std=gnu99 -Wno-unused-function
 
-ifeq ($(wildcard deps/libpostal),)
-	LIBPOSTAL_PATH = ../libpostal
+# libpostal prefix (override with LIBPOSTAL_PREFIX=/path)
+LIBPOSTAL_PREFIX ?= /usr/local
+CFLAGS += -I$(LIBPOSTAL_PREFIX)/include
+
+# Platform-specific shared library flags
+ifeq ($(shell uname),Darwin)
+	LDFLAGS_SHARED = -dynamiclib -undefined dynamic_lookup
 else
-	LIBPOSTAL_PATH = deps/libpostal
+	LDFLAGS_SHARED = -shared
 endif
 
-ifneq ($(OS),Windows_NT)
-	CFLAGS += -fPIC
-
-	ifeq ($(shell uname),Darwin)
-		LDFLAGS += -dynamiclib -undefined dynamic_lookup
-	endif
+# Static vs dynamic linking
+# Set LIBPOSTAL_STATIC=1 for static linking (Docker builds)
+ifdef LIBPOSTAL_STATIC
+	LIBPOSTAL_LIB = $(LIBPOSTAL_PREFIX)/lib/libpostal.a
+	LDFLAGS += $(LDFLAGS_SHARED) -lstdc++ -lm
+else
+	LIBPOSTAL_LIB =
+	LDFLAGS += $(LDFLAGS_SHARED) -L$(LIBPOSTAL_PREFIX)/lib -lpostal
 endif
 
-.PHONY: all libpostal clean
+.PHONY: all clean
 
-all: libpostal
+all: $(NIF_SO)
 
-libpostal:
-	$(MIX) compile
+$(PRIV_DIR):
+	mkdir -p $@
 
-priv/expostal.so: src/expostal.c
-	$(CC) $(CFLAGS) -shared $(LDFLAGS) -o $@ src/expostal.c
+$(NIF_SO): $(PRIV_DIR) src/expostal.c
+ifdef LIBPOSTAL_STATIC
+	$(CC) $(CFLAGS) -o $@ src/expostal.c $(LIBPOSTAL_LIB) $(LDFLAGS)
+else
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ src/expostal.c
+endif
 
 clean:
-	$(MIX) clean
-	$(RM) priv/*
+	$(RM) $(NIF_SO)
